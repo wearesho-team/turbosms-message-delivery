@@ -117,7 +117,7 @@ class ServiceTest extends TestCase
                 ]
             )->willReturn($response);
 
-        $service = new TurboSms\Service($client, $config);
+        $service = new TurboSms\Service($client, $config, 'example');
         if (!is_null($expectedException)) {
             $this->expectException(get_class($expectedException));
             $this->expectExceptionCode($expectedException->getCode());
@@ -322,7 +322,7 @@ class ServiceTest extends TestCase
                 }
             }'));
 
-        $service = new TurboSms\Service($client, $config);
+        $service = new TurboSms\Service($client, $config, 'example');
 
         $message = new Delivery\Message(
             'Test message',
@@ -330,9 +330,9 @@ class ServiceTest extends TestCase
             array_merge(['channel' => $channel], $viberOptions)
         );
 
-        $result = $service->send($message);
+        [$result] = $service->submit($this->request($service, $message));
 
-        $this->assertInstanceOf(Delivery\ResultInterface::class, $result);
+        $this->assertInstanceOf(Delivery\SubmissionResult::class, $result);
     }
 
     public function testBatchWithViberOptions(): void
@@ -381,7 +381,7 @@ class ServiceTest extends TestCase
                 "response_code": 0,
                 "response_status": "OK",
                 "response_result": {
-                    "i_' . time() . '_0": {
+                    "i_0": {
                         "response_code": 0,
                         "response_status": "OK",
                         "response_result": {
@@ -391,7 +391,7 @@ class ServiceTest extends TestCase
                             }
                         }
                     },
-                    "i_' . time() . '_1": {
+                    "i_1": {
                         "response_code": 0,
                         "response_status": "OK",
                         "response_result": {
@@ -404,7 +404,7 @@ class ServiceTest extends TestCase
                 }
             }'));
 
-        $service = new TurboSms\Service($client, $config);
+        $service = new TurboSms\Service($client, $config, 'example');
 
         $messages = [
             new Delivery\Message(
@@ -426,11 +426,11 @@ class ServiceTest extends TestCase
             ),
         ];
 
-        $results = iterator_to_array($service->batch($messages));
+        $results = $service->submit($this->request($service, ...$messages));
 
         $this->assertCount(2, $results);
         foreach ($results as $result) {
-            $this->assertInstanceOf(Delivery\ResultInterface::class, $result);
+            $this->assertInstanceOf(Delivery\SubmissionResult::class, $result);
         }
     }
 
@@ -459,7 +459,7 @@ class ServiceTest extends TestCase
                     ]
                 }',
                 'f83f8868-5e46-c6cf-e4fb-615e5a293754',
-                Delivery\Result\Status::Accepted,
+                Delivery\SubmissionStatus::Accepted,
                 'OK',
             ],
             'undocumented: recipient error alongside a message id is failed' => [
@@ -476,7 +476,7 @@ class ServiceTest extends TestCase
                     ]
                 }',
                 'f83f8868-5e46-c6cf-e4fb-615e5a293754',
-                Delivery\Result\Status::Failed,
+                Delivery\SubmissionStatus::Unknown,
                 'NOT_ALLOWED_MESSAGE_DUPLICATE',
             ],
             'undocumented: phone keyed result without response_code stays accepted' => [
@@ -491,7 +491,7 @@ class ServiceTest extends TestCase
                     }
                 }',
                 'test-id',
-                Delivery\Result\Status::Accepted,
+                Delivery\SubmissionStatus::Accepted,
                 'OK',
             ],
             'missing response_status yields null reason' => [
@@ -507,7 +507,7 @@ class ServiceTest extends TestCase
                     ]
                 }',
                 'test-id',
-                Delivery\Result\Status::Accepted,
+                Delivery\SubmissionStatus::Accepted,
                 null,
             ],
         ];
@@ -517,14 +517,14 @@ class ServiceTest extends TestCase
     public function testSendResult(
         string $body,
         string $expectedMessageId,
-        Delivery\Result\Status $expectedStatus,
+        Delivery\SubmissionStatus $expectedStatus,
         ?string $expectedReason
     ): void {
         $result = $this->send($body);
 
-        $this->assertSame($expectedMessageId, $result->messageId());
-        $this->assertSame($expectedStatus, $result->status());
-        $this->assertSame($expectedReason, $result->reason());
+        $this->assertSame($expectedMessageId, $result->gatewayId);
+        $this->assertSame($expectedStatus, $result->status);
+        $this->assertSame($expectedReason, $result->reason);
     }
 
     /**
@@ -629,18 +629,17 @@ class ServiceTest extends TestCase
     #[DataProvider('sendFailureDataProvider')]
     public function testSendFailure(string $body, int $expectedCode, string $expectedMessage): void
     {
-        $this->expectException(Delivery\Exception::class);
-        $this->expectExceptionCode($expectedCode);
-        $this->expectExceptionMessage($expectedMessage);
-
-        $this->send($body);
+        $result = $this->send($body);
+        $expected = in_array($expectedCode, [406, 404], true)
+            ? Delivery\SubmissionStatus::Rejected : Delivery\SubmissionStatus::Unknown;
+        $this->assertSame($expected, $result->status);
+        $this->assertNull($result->gatewayId);
     }
 
-    public function testBatchReportsRejectedRecipientAsFailed(): void
+    public function testBatchReportsRejectionAndMissingSibling(): void
     {
         $config = new TurboSms\Config('httpToken', 'TestSender');
         $client = $this->createStub(GuzzleHttp\Client::class);
-        // batch() derives request keys from time(), so echo back whatever key it actually sent.
         $client->method('request')->willReturnCallback(
             function (string $method, string $uri, array $options): GuzzleHttp\Psr7\Response {
                 $key = array_key_first($options[GuzzleHttp\RequestOptions::JSON]);
@@ -666,25 +665,37 @@ class ServiceTest extends TestCase
             }
         );
 
-        $service = new TurboSms\Service($client, $config);
-        $results = iterator_to_array($service->batch([
+        $service = new TurboSms\Service($client, $config, 'example');
+        $results = $service->submit($this->request(
+            $service,
             new Delivery\Message('Test message', '+380970000001'),
-        ]));
-
-        $this->assertCount(1, $results);
-        $result = reset($results);
-        $this->assertSame(Delivery\Result\Status::Failed, $result->status());
-        $this->assertSame('NOT_ALLOWED_RECIPIENT_COUNTRY', $result->reason());
+            new Delivery\Message('Second message', '+380970000002'),
+        ));
+        $this->assertCount(2, $results);
+        $this->assertSame(Delivery\SubmissionStatus::Unknown, $results[1]->status);
+        $result = $results[0];
+        $this->assertSame(Delivery\SubmissionStatus::Rejected, $result->status);
+        $this->assertSame('NOT_ALLOWED_RECIPIENT_COUNTRY', $result->reason);
     }
 
-    private function send(string $body): Delivery\ResultInterface
+    private function send(string $body): Delivery\SubmissionResult
     {
         $client = $this->createStub(GuzzleHttp\Client::class);
         $client->method('request')->willReturn(new GuzzleHttp\Psr7\Response(200, [], $body));
 
-        $service = new TurboSms\Service($client, new TurboSms\Config('httpToken', 'TestSender'));
+        $service = new TurboSms\Service($client, new TurboSms\Config('httpToken', 'TestSender'), 'example');
 
-        return $service->send(new Delivery\Message('Test message', '+380970000000'));
+        $message = new Delivery\Message('Test message', '+380970000000');
+        return $service->submit($this->request($service, $message))[0];
+    }
+
+    private function request(TurboSms\Service $service, Delivery\Message ...$messages): Delivery\Request
+    {
+        $attempts = [];
+        foreach ($messages as $i => $message) {
+            $attempts[] = new Delivery\Attempt((string)$i, $message);
+        }
+        return new Delivery\Request($service->scope(), 'op', ...$attempts);
     }
 
     public static function viberSenderNameDataProvider(): array
@@ -792,7 +803,7 @@ class ServiceTest extends TestCase
                 }
             }'));
 
-        $service = new TurboSms\Service($client, $config);
+        $service = new TurboSms\Service($client, $config, 'example');
 
         $messageOptions = ['channel' => $channel];
         if ($messageSender !== null) {
@@ -805,7 +816,7 @@ class ServiceTest extends TestCase
             $messageOptions
         );
 
-        $result = $service->send($message);
-        $this->assertInstanceOf(Delivery\ResultInterface::class, $result);
+        [$result] = $service->submit($this->request($service, $message));
+        $this->assertInstanceOf(Delivery\SubmissionResult::class, $result);
     }
 }

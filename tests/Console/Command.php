@@ -24,7 +24,7 @@ class Command extends Console\Command\Command
 
     protected function execute(InputInterface $input, OutputInterface $output)
     {
-        $this->client = TurboSms\Service::instance();
+        $this->client = TurboSms\Service::instance('cli');
         try {
             $balance = $this->client->balance();
         } catch (Delivery\Exception $exception) {
