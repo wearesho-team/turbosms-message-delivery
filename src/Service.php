@@ -100,7 +100,10 @@ class Service implements D\ServiceInterface, D\StatusProviderInterface
         $results = [];
         foreach ($request->attempts as $attempt) {
             $item = $single ? $response : [];
-            if (!$single && in_array($response['response_code'] ?? null, [0, 804, 805], true)) {
+            if (
+                !$single && is_array($response['response_result'] ?? null)
+                && in_array($response['response_code'] ?? null, [0, 804, 805], true)
+            ) {
                 $item = $response['response_result']['i_' . $attempt->id] ?? [];
             }
             $results[] = $this->result($attempt, is_array($item) ? $item : [], $single);
@@ -177,6 +180,9 @@ class Service implements D\ServiceInterface, D\StatusProviderInterface
         }
         $items = [];
         foreach ($rows as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
             $id = Wire::id($row['message_id'] ?? null);
             if ($id !== null && isset($index[$id])) {
                 $items[$id] = array_key_exists($id, $items) ? null : $row;
@@ -208,7 +214,10 @@ class Service implements D\ServiceInterface, D\StatusProviderInterface
         $channels = [static::CHANNEL_SMS];
 
         $messageSenderName = D\Options::get($message, D\Options::SENDER_NAME);
-        if (!empty($messageSenderName)) {
+        if ($messageSenderName !== null && (!is_string($messageSenderName) || trim($messageSenderName) === '')) {
+            throw new \InvalidArgumentException('Invalid sender override');
+        }
+        if ($messageSenderName !== null) {
             $senderName = $messageSenderName;
         }
         $messageChannel = D\Options::get($message, D\Options::CHANNEL);
@@ -239,7 +248,7 @@ class Service implements D\ServiceInterface, D\StatusProviderInterface
         }
         if (in_array(self::CHANNEL_VIBER, $channels)) {
             // Apply Viber-specific sender name
-            if (empty($messageSenderName)) {
+            if ($messageSenderName === null) {
                 $viberSenderName = $this->config->getViberSenderName();
                 if (!empty($viberSenderName)) {
                     $request[self::CHANNEL_VIBER]['sender'] = $viberSenderName;

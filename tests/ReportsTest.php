@@ -66,9 +66,27 @@ final class ReportsTest extends TestCase
         self::assertSame(['i_0', 'i_1'], array_keys($body));
     }
 
+    public function testMalformedMultiResultLeavesEveryAttemptUnknown(): void
+    {
+        $body = '{"response_code":0,"response_result":"bad"}';
+        $service = $this->service(new MockHandler([new Response(200, [], $body)]));
+        $items = $service->submit(new D\Request(
+            $service->scope(),
+            'bulk',
+            new D\Attempt('a', new D\Message('Hi', '12025550101')),
+            new D\Attempt('b', new D\Message('Hi', '12025550102')),
+        ));
+        self::assertCount(2, $items);
+        foreach ($items as $item) {
+            self::assertSame(D\SubmissionStatus::Unknown, $item->status);
+            self::assertNull($item->gatewayId);
+        }
+    }
+
     public function testPartialPoll(): void
     {
         $handler = new MockHandler([$this->response([
+            'bad',
             ['message_id' => 'x', 'response_code' => 414],
             ['message_id' => '01', 'response_code' => 0, 'status' => 'Read', 'channel' => 'viber', 'type' => 'sms'],
         ])]);

@@ -35,7 +35,7 @@ if ($result->gatewayId !== null) {
 
 Use international digits with an optional leading plus. A per-message sender takes
 precedence over the configured Viber sender and general sender. Use [ViberOptions](src/ViberOptions.php)
-for images, buttons and transaction flags. The default local batch limit is 100,
+for images, buttons and transaction flags. Empty optional Viber strings are omitted. The default local batch limit is 100,
 configurable with `maxBatch`. Preflight every chunk with `validate()`.
 Single calls use `sequence_id` with 1–40 letters, digits, dots, underscores or hyphens.
 Use each value for one immutable request. A 507 replay must include the original recipient
