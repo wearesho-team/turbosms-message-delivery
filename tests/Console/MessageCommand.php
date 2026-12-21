@@ -35,19 +35,21 @@ class MessageCommand extends Command
             ),
             $this->recipients
         );
-        foreach ($this->client->batch($messages) as $result) {
+        $attempts = array_map(fn($message) => new Delivery\Attempt(bin2hex(random_bytes(16)), $message), $messages);
+        $request = new Delivery\Request($this->client->scope(), bin2hex(random_bytes(16)), ...$attempts);
+        foreach ($this->client->submit($request) as $result) {
             $this->writeResult($output, $result);
         }
 
         return static::SUCCESS;
     }
 
-    protected function writeResult(OutputInterface $output, Delivery\ResultInterface $result): void
+    protected function writeResult(OutputInterface $output, Delivery\SubmissionResult $result): void
     {
-        $output->writeln("> Recipient: " . $result->message()->getRecipient());
-        $output->writeln("Status: " . $result->status()->value);
-        $output->writeln("ID: " . $result->messageId());
-        $output->writeln("Reason: " . $result->reason());
+        $output->writeln("Attempt " . $result->attemptId);
+        $output->writeln("Status: " . $result->status->value);
+        $output->writeln("ID: " . $result->gatewayId);
+        $output->writeln("Reason: " . $result->reason);
     }
 
     protected function interact(InputInterface $input, OutputInterface $output)
