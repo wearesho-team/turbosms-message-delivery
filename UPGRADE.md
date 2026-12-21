@@ -4,7 +4,35 @@ This draft targets [message-delivery 3.0](https://github.com/wearesho-team/messa
 The draft pins the reviewed commit for tests. Replace the pin with `^3.0` and refresh the lock before release.
 Upgrade all consumers of the core interfaces together. Keep the previous adapter major for core 2.x.
 
-Replace `send()` and `batch()` with one `submit()` per wire request.
+## Ordinary SMS
+
+Configure the provider and durable repository in the application container.
+Bind `D\SenderInterface` to `$sender`. The caller needs only messages.
+
+```php
+use Wearesho\Delivery as D;
+
+$adapter = new D\TurboSms\Service($client, $config, 'example');
+$sender = new D\Sender($adapter, $repository);
+
+$result = $sender->send(new D\Message('Hello', '+12025550101'));
+$results = $sender->batch([$message1, $message2]);
+$stage = $result->status->stage();
+$latest = $repository->get($result->attemptId)?->status();
+```
+
+The planner splits at `maxBatch` or before a repeated recipient. It uses
+32-character sequence IDs for single sends and attempt keys for multi-send.
+Use international digits with an optional leading plus.
+
+Results follow input order. Admission, submission and delivery are distinct.
+Use `$latest?->isDelivered()` to recognize Delivered or Read. Verify scope and
+access before exposing history. On `D\SubmissionInterrupted`, inspect recorded
+attempts by ID. Never automatically repeat a send or batch.
+
+## Low-level transport
+
+Use one `submit()` per prepared wire request for caller-owned IDs.
 Choose a stable non-secret account alias. Allocate unique attempt IDs before claim.
 Use the history decorator with a durable repository. Direct submissions bypass history.
 Only `isAccepted()` confirms intake. Check `$repository->get($id)->status()->isDelivered()` for delivery.

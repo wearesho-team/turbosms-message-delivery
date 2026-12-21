@@ -7,7 +7,7 @@ namespace Wearesho\Delivery\TurboSms;
 use GuzzleHttp;
 use Wearesho\Delivery as D;
 
-class Service implements D\ServiceInterface, D\StatusProviderInterface
+class Service implements D\RequestPlannerInterface, D\StatusProviderInterface
 {
     public const NAME = 'turbosms';
 
@@ -63,6 +63,24 @@ class Service implements D\ServiceInterface, D\StatusProviderInterface
         return $response;
     }
 
+    public function planRequests(array $attempts): array
+    {
+        $requests = $chunk = $phones = [];
+        foreach ($attempts as $attempt) {
+            $digits = ltrim($attempt->message->getRecipient(), '+');
+            if (count($chunk) === $this->maxBatch || isset($phones[$digits])) {
+                $requests[] = new D\Request($this->scope, D\Plan::id(), ...$chunk);
+                $chunk = $phones = [];
+            }
+            $chunk[] = $attempt;
+            $phones[$digits] = true;
+        }
+        if ($chunk) {
+            $requests[] = new D\Request($this->scope, D\Plan::id(), ...$chunk);
+        }
+        return $requests;
+    }
+
     public function validate(D\Request $request): void
     {
         $this->payload($request);
@@ -78,7 +96,7 @@ class Service implements D\ServiceInterface, D\StatusProviderInterface
         ) {
             throw new \InvalidArgumentException('Check request size and sequence ID');
         }
-        $items = [];
+        $items = $phones = [];
         foreach ($request->attempts as $attempt) {
             if ($attempt->recipientKey !== null) {
                 throw new \InvalidArgumentException('TurboSMS reports use the gateway ID');
@@ -87,6 +105,11 @@ class Service implements D\ServiceInterface, D\StatusProviderInterface
             if ($single) {
                 return ['sequence_id' => $request->id] + $data;
             }
+            $digits = ltrim($attempt->message->getRecipient(), '+');
+            if (isset($phones[$digits])) {
+                throw new \InvalidArgumentException('Duplicate recipient in one wire request');
+            }
+            $phones[$digits] = true;
             $items['i_' . $attempt->id] = $data;
         }
         return $items;

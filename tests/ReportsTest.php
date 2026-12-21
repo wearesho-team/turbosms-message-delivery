@@ -25,6 +25,69 @@ final class ReportsTest extends TestCase
         ], JSON_THROW_ON_ERROR));
     }
 
+    public function testCommonSenderOrdersResponsesAndSeparatesRepeatedPhones(): void
+    {
+        $single = $this->response([['phone' => '12025550101', 'message_id' => 's', 'response_code' => 0]]);
+        $multi = function ($request) {
+            $data = json_decode((string)$request->getBody(), true);
+            self::assertCount(2, $data);
+            $rows = [];
+            foreach (array_reverse($data, true) as $key => $body) {
+                $phone = $body['recipients'][0];
+                $rows[$key] = ['response_code' => 800, 'response_result' => [
+                    ['phone' => $phone, 'message_id' => 'g' . $phone, 'response_code' => 0],
+                ]];
+            }
+            return $this->response($rows);
+        };
+        $handler = new MockHandler([$single, $multi, clone $single]);
+        $repo = new D\History\MemoryRepository();
+        $sender = new D\Sender($this->service($handler), $repo);
+        $one = new D\Message('Hello', '+12025550101');
+        self::assertSame(D\Status::Accepted, $sender->send($one)->status);
+        $results = $sender->batch([$one, new D\Message('Hi', '12025550102'), new D\Message('Hi', '12025550101')]);
+        foreach (['g+12025550101', 'g12025550102', 's'] as $i => $gateway) {
+            self::assertSame($gateway, $results[$i]->submission->gatewayId);
+            self::assertNull($repo->get($results[$i]->attemptId)->attempt->recipientKey);
+        }
+        $wire = json_decode((string)$handler->getLastRequest()->getBody(), true);
+        self::assertMatchesRegularExpression('/^[a-f0-9]{32}$/', $wire['sequence_id']);
+        self::assertSame($repo->get($results[2]->attemptId)->requestId, $wire['sequence_id']);
+        self::assertCount(0, $handler);
+    }
+
+    public function testPlannerLimitsAndEagerValidation(): void
+    {
+        $http = new MockHandler();
+        $client = new Client(['handler' => $http]);
+        $adapter = new T\Service($client, new T\Config('key', 'Example'), 'test', 1);
+        $one = new D\Message('Hello', '+12025550101');
+        $plan = D\Plan::prepare($adapter, [$one, new D\Message('Hi', '+12025550102')]);
+        self::assertCount(2, $plan->requests);
+        self::assertNotSame($plan->requests[0]->id, $plan->requests[1]->id);
+        $raw = $this->service($http);
+        $duplicate = new D\Request(
+            $raw->scope(),
+            'req',
+            new D\Attempt('a', $one),
+            new D\Attempt('b', new D\Message('Hi', '12025550101')),
+        );
+        $checks = [
+            fn() => $raw->validate($duplicate),
+            fn() => new T\Service($client, new T\Config('key', 'Example'), 'test', 0),
+            fn() => (new D\Sender($adapter, new D\History\MemoryRepository()))
+                ->batch([$one, new D\Message('Hi', '+1 202 555 0101')]),
+        ];
+        foreach ($checks as $check) {
+            try {
+                $check();
+                self::fail('Invalid input accepted');
+            } catch (\InvalidArgumentException) {
+                self::assertNull($http->getLastRequest());
+            }
+        }
+    }
+
     public function testReplayMustMatchAndNeverResends(): void
     {
         $row = ['phone' => '+12025550101', 'response_code' => 0, 'message_id' => '009'];

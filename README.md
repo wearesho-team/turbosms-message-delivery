@@ -7,6 +7,8 @@
 [wearesho-team/message-delivery](https://github.com/wearesho-team/message-delivery) implementation of
 [Delivery\ServiceInterface](https://github.com/wearesho-team/message-delivery/blob/master/src/ServiceInterface.php)
 
+For ordinary SMS inject `Wearesho\Delivery\SenderInterface`. See [the configuration example](UPGRADE.md#ordinary-sms).
+
 Compatibility: tested on PHP 8.4, PHP 8.5
 
 ## Usage
